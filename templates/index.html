@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Crisis Intelligence — Global Hazard Monitor v4</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@300;400;500;700&family=DM+Sans:wght@300;400;500;600&display=swap"/>
+<!-- Mapbox GL JS — 3D terrain + satellite -->
+<link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.4.0/mapbox-gl.css"/>
+<link rel="stylesheet" href="/static/css/main.css"/>
+<style>
+/* Animated marker keyframes (injected into page for Mapbox DOM markers) */
+@keyframes fireGlow{0%,100%{opacity:.92;transform:scale(1)}50%{opacity:.65;transform:scale(.9)}}
+@keyframes anomalousGlow{0%,100%{opacity:1;transform:scale(1)}40%{opacity:.5;transform:scale(.85)}80%{opacity:.9;transform:scale(1.05)}}
+@keyframes ringPulse{0%{transform:scale(.6);opacity:.9}100%{transform:scale(2.4);opacity:0}}
+@keyframes quakePulse{0%,100%{transform:rotate(45deg) scale(1)}50%{transform:rotate(45deg) scale(1.15)}}
+@keyframes cycloneSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes swPulse{0%,100%{box-shadow:0 0 12px 4px var(--sw)}50%{box-shadow:0 0 28px 10px var(--sw)}}
+</style>
+</head>
+<body>
+
+<!-- ══ TOPBAR ════════════════════════════════════════════════════════ -->
+<header class="topbar" id="topbar">
+  <div class="tb-brand">
+    <div class="tb-logo">
+      <div class="logo-grid" id="logoGrid">
+        <span></span><span></span><span></span>
+        <span></span><span></span><span></span>
+        <span></span><span></span><span></span>
+      </div>
+    </div>
+    <div class="tb-title">
+      <span class="tb-name">CRISIS INTELLIGENCE</span>
+      <span class="tb-ver">GLOBAL HAZARD MONITOR · v4.0</span>
+    </div>
+    <div class="tb-sep"></div>
+    <div class="live-ind" id="liveInd">
+      <div class="live-dot" id="liveDot"></div>
+      <span id="liveLabel">CONNECTING</span>
+    </div>
+    <div class="stale-warn" id="staleWarn" style="display:none">
+      DATA STALE · <span id="staleMin"></span> MIN
+    </div>
+  </div>
+
+  <!-- HAZARD TYPE TABS -->
+  <nav class="hz-tabs" id="hzTabs">
+    <button class="hz-tab active" data-h="all"          onclick="setHazard('all')">ALL</button>
+    <button class="hz-tab fire"   data-h="fire"         onclick="setHazard('fire')">WILDFIRE</button>
+    <button class="hz-tab quake"  data-h="earthquake"   onclick="setHazard('earthquake')">SEISMIC</button>
+    <button class="hz-tab flood"  data-h="flood"        onclick="setHazard('flood')">FLOOD</button>
+    <button class="hz-tab hurr"   data-h="hurricane"    onclick="setHazard('hurricane')">CYCLONE</button>
+    <button class="hz-tab volc"   data-h="volcano"      onclick="setHazard('volcano')">VOLCANO</button>
+    <button class="hz-tab sw"     data-h="space_weather" onclick="setHazard('space_weather')">SPACE</button>
+    <button class="hz-tab dr"     data-h="drought"      onclick="setHazard('drought')">DROUGHT</button>
+  </nav>
+
+  <!-- METRIC STRIP -->
+  <div class="metric-strip">
+    <div class="metric crit-m"><div class="m-val" id="mCrit">—</div><div class="m-key">CRITICAL</div></div>
+    <div class="m-sep"></div>
+    <div class="metric fire-m"><div class="m-val" id="mFires">—</div><div class="m-key">FIRES</div></div>
+    <div class="metric quake-m"><div class="m-val" id="mQuakes">—</div><div class="m-key">SEISMIC</div></div>
+    <div class="metric flood-m"><div class="m-val" id="mFloods">—</div><div class="m-key">FLOODS</div></div>
+    <div class="metric hurr-m"><div class="m-val" id="mHurr">—</div><div class="m-key">CYCLONES</div></div>
+    <div class="metric volc-m"><div class="m-val" id="mVolc">—</div><div class="m-key">VOLCANOES</div></div>
+    <div class="m-sep"></div>
+    <div class="metric frp-m"><div class="m-val" id="mFRP">—</div><div class="m-key">MW FRP</div></div>
+    <div class="metric mag-m"><div class="m-val" id="mMag">—</div><div class="m-key">MAX MAG</div></div>
+  </div>
+
+  <div class="tb-actions">
+    <div class="upd-time" id="updTime">—</div>
+    <button class="tb-btn" id="exportBtn" onclick="exportCSV()" title="Export CSV">
+      <svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M6.5 1v8M3 6l3.5 3.5L10 6M1.5 11h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button class="tb-btn" id="refreshBtn" onclick="triggerRefresh()" title="Refresh data (Ctrl+R)">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M12.5 7A5.5 5.5 0 1 1 7 1.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8.5 1.5L7 3.2 8.9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- ══ WORKSPACE ═════════════════════════════════════════════════════ -->
+<main class="workspace">
+
+  <!-- MAP -->
+  <div class="map-pane">
+    <div id="map"></div>
+
+    <!-- Map style switcher -->
+    <div class="map-styles">
+      <button class="ms-btn active" id="ms-dark"     onclick="setMapStyle('dark')">DARK</button>
+      <button class="ms-btn"        id="ms-satellite" onclick="setMapStyle('satellite')">SATELLITE</button>
+      <button class="ms-btn"        id="ms-terrain"   onclick="setMapStyle('terrain')">TERRAIN</button>
+      <button class="ms-btn"        id="ms-streets"   onclick="setMapStyle('streets')">STREETS</button>
+    </div>
+
+    <!-- Layer toggles -->
+    <div class="layer-box" id="layerBox">
+      <div class="lb-title">OVERLAYS</div>
+      <label class="lb-toggle"><input type="checkbox" checked id="togPerimeter" onchange="toggleMapLayer('perimeters',this.checked)"/><span class="lb-sw"></span><span>BURN PERIMETERS</span></label>
+      <label class="lb-toggle"><input type="checkbox" checked id="togSpread"    onchange="toggleMapLayer('spread',this.checked)"/><span class="lb-sw"></span><span>SPREAD FORECAST</span></label>
+      <label class="lb-toggle"><input type="checkbox" checked id="togTracks"   onchange="toggleMapLayer('tracks',this.checked)"/><span class="lb-sw"></span><span>STORM TRACKS</span></label>
+      <label class="lb-toggle"><input type="checkbox" checked id="togHeat"     onchange="toggleMapLayer('heatmap',this.checked)"/><span class="lb-sw"></span><span>HEAT INTENSITY</span></label>
+      <label class="lb-toggle"><input type="checkbox"       id="togTerrain"  onchange="toggle3DTerrain(this.checked)"/><span class="lb-sw"></span><span>3D TERRAIN</span></label>
+    </div>
+
+    <!-- Legend -->
+    <div class="map-legend">
+      <div class="leg-title">SEVERITY</div>
+      <div class="leg-row"><span class="leg-dot" style="background:#ef4444"></span>CRITICAL</div>
+      <div class="leg-row"><span class="leg-dot" style="background:#f97316"></span>HIGH</div>
+      <div class="leg-row"><span class="leg-dot" style="background:#f59e0b"></span>MODERATE</div>
+      <div class="leg-row"><span class="leg-dot" style="background:#10b981"></span>LOW</div>
+    </div>
+
+    <!-- FRP ticker -->
+    <div class="frp-ticker">
+      <span class="ft-label">TOTAL FRP</span>
+      <span class="ft-val" id="ftFRP">— MW</span>
+    </div>
+  </div>
+
+  <!-- EVENT PANEL -->
+  <div class="event-pane" id="eventPane">
+
+    <!-- Search + Sort bar -->
+    <div class="ep-controls">
+      <div class="search-wrap">
+        <svg class="search-ico" width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="5" cy="5" r="3.5" stroke="currentColor" stroke-width="1.2"/><path d="M8 8l2.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        <input class="search-inp" id="searchInput" type="text" placeholder="Search location…" oninput="onSearch(this.value)"/>
+        <button class="search-clear" id="searchClear" onclick="clearSearch()" style="display:none">✕</button>
+      </div>
+      <div class="sort-row">
+        <span class="sort-label">SORT</span>
+        <button class="sort-btn active" data-s="severity" onclick="setSort('severity')">SEVERITY</button>
+        <button class="sort-btn"        data-s="recent"   onclick="setSort('recent')">RECENT</button>
+        <button class="sort-btn"        data-s="frp"      onclick="setSort('frp')">FRP</button>
+      </div>
+      <div class="filter-chips" id="filterChips">
+        <button class="chip" id="chipGrowing"  onclick="toggleChip('growing')"  title="Growing fires only">GROWING</button>
+        <button class="chip" id="chipCritical" onclick="toggleChip('critical')" title="Critical events only">CRITICAL</button>
+        <button class="chip" id="chipPopulated" onclick="toggleChip('populated')" title="Events near population">POPULATED</button>
+      </div>
+    </div>
+
+    <!-- Event count + header -->
+    <div class="ep-hdr">
+      <span class="ep-title">ACTIVE EVENTS</span>
+      <span class="ep-count" id="epCount">—</span>
+    </div>
+
+    <!-- Event list -->
+    <div class="ep-scroll" id="epScroll">
+      <div class="ep-empty">
+        <div class="ep-spin"></div>
+        <span>Ingesting satellite and sensor data…</span>
+      </div>
+    </div>
+
+    <!-- Panel collapse button -->
+    <button class="pane-collapse" id="paneCollapse" onclick="togglePane()" title="Toggle panel">
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M7 2L4 5l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+</main>
+
+<!-- ══ INTEL DRAWER ══════════════════════════════════════════════════ -->
+<div class="drawer-scrim" id="drawerScrim" onclick="closeDrawer()"></div>
+<div class="intel-drawer" id="intelDrawer">
+  <div class="drawer-rail">
+    <button class="rail-close" onclick="closeDrawer()">
+      <svg width="11" height="11" viewBox="0 0 11 11"><path d="M1 1l9 9M10 1L1 10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    </button>
+    <div class="rail-prev" id="railPrev" onclick="navigateDrawer(-1)" title="Previous event">
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M6 2L3 5l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    </div>
+    <div class="rail-next" id="railNext" onclick="navigateDrawer(1)" title="Next event">
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M4 2l3 3-3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    </div>
+    <div class="rail-type" id="railType"></div>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</div>
+
+<!-- ══ NOTIFICATION ══════════════════════════════════════════════════ -->
+<div class="notif" id="notif"></div>
+
+<!-- Mapbox GL JS -->
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.4.0/mapbox-gl.js"></script>
+<script>window.MAPBOX_TOKEN = "{{ mapbox_token }}";</script>
+<script src="/static/js/map.js"></script>
+<script src="/static/js/app.js"></script>
+</body>
+</html>
